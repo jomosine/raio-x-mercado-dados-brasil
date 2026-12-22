@@ -132,6 +132,9 @@ pip install -r requirements.txt
 # 4. Executar os notebooks na ordem
 jupyter nbconvert --to notebook --execute --inplace notebooks/01_exploracao_e_limpeza.ipynb
 jupyter nbconvert --to notebook --execute --inplace notebooks/02_analise_e_visualizacoes.ipynb
+
+# 5. Iniciar o dashboard interativo (Streamlit)
+streamlit run app.py
 ```
 
 ---
