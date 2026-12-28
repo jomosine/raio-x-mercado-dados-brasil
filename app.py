@@ -1,6 +1,7 @@
 from pathlib import Path
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(
@@ -418,61 +419,68 @@ def render_topbar(edicao_ref: str) -> None:
     )
 
 
+@st.cache_data
+def to_csv_bytes(df_out: pd.DataFrame) -> bytes:
+    return df_out.to_csv(index=False).encode("utf-8-sig")
+
+
 def apply_filters(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str, str]:
-    st.sidebar.header("Filtros de Análise")
+    with st.container():
+        f1, f2, f3, f4, f5, f6 = st.columns([1.05, 1.0, 1.25, 1.25, 0.9, 1.15])
+        edicao_ref = f1.selectbox(
+            "Edição atual",
+            options=list(reversed(EDICAO_ORDER)),
+            index=0,
+        )
+        comp_options = [e for e in reversed(EDICAO_ORDER) if e != edicao_ref]
+        default_comp_idx = comp_options.index("2021") if "2021" in comp_options else 0
+        edicao_comp = f2.selectbox(
+            "Comparar com",
+            options=comp_options,
+            index=default_comp_idx,
+        )
 
-    edicao_ref = st.sidebar.selectbox(
-        "Edição de referência (retrato atual)",
-        options=list(reversed(EDICAO_ORDER)),
-        index=0,
-    )
-    comp_options = [e for e in reversed(EDICAO_ORDER) if e != edicao_ref]
-    default_comp_idx = comp_options.index("2021") if "2021" in comp_options else 0
-    edicao_comp = st.sidebar.selectbox(
-        "Comparar KPIs com edição",
-        options=comp_options,
-        index=default_comp_idx,
-    )
+        regioes_disp = ["Todas"] + [
+            r for r in ["Sudeste", "Sul", "Nordeste", "Centro-Oeste", "Norte", "Exterior"]
+            if r in df["regiao"].dropna().unique()
+        ]
+        regiao_sel = f3.selectbox("Região", options=regioes_disp, index=0)
 
-    regioes_disp = [
-        r for r in ["Sudeste", "Sul", "Nordeste", "Centro-Oeste", "Norte", "Exterior"]
-        if r in df["regiao"].dropna().unique()
-    ]
-    regioes_sel = st.sidebar.multiselect("Região", options=regioes_disp, default=[])
+        niveis_disp = ["Todos"] + [n for n in SENIORIDADE_ORDER if n in df["nivel_carreira"].dropna().unique()]
+        nivel_sel = f4.selectbox("Senioridade", options=niveis_disp, index=0)
 
-    cargos_disp = sorted(df["cargo_grupo"].dropna().unique().tolist())
-    cargos_sel = st.sidebar.multiselect("Grupo de Cargo", options=cargos_disp, default=[])
+        with f5:
+            st.markdown("<div style='height: 1.7rem;'></div>", unsafe_allow_html=True)
+            apenas_ativos = st.toggle("Ativos", value=True, help="Apenas ativos no mercado com salário informado")
 
-    niveis_disp = [n for n in SENIORIDADE_ORDER if n in df["nivel_carreira"].dropna().unique()]
-    niveis_sel = st.sidebar.multiselect("Senioridade / Nível", options=niveis_disp, default=[])
+        df_filt = df.copy()
+        if apenas_ativos:
+            df_filt = df_filt[df_filt["ativo_no_mercado"] == True]
+        if regiao_sel != "Todas":
+            df_filt = df_filt[df_filt["regiao"] == regiao_sel]
+        if nivel_sel != "Todos":
+            df_filt = df_filt[df_filt["nivel_carreira"] == nivel_sel]
 
-    apenas_ativos = st.sidebar.toggle("Apenas ativos no mercado com salário", value=True)
+        quick_cargo = st.session_state.get("quick_cargo", "Todos")
+        if quick_cargo != "Todos":
+            df_filt_quick = df_filt[df_filt["cargo_grupo"] == quick_cargo]
+        else:
+            df_filt_quick = df_filt
 
-    df_filt = df.copy()
-    if apenas_ativos:
-        df_filt = df_filt[df_filt["ativo_no_mercado"] == True]
-    if regioes_sel:
-        df_filt = df_filt[df_filt["regiao"].isin(regioes_sel)]
-    if cargos_sel:
-        df_filt = df_filt[df_filt["cargo_grupo"].isin(cargos_sel)]
-    if niveis_sel:
-        df_filt = df_filt[df_filt["nivel_carreira"].isin(niveis_sel)]
+        df_ref = df_filt_quick[df_filt_quick["edicao"] == edicao_ref].copy()
+        df_comp = df_filt_quick[df_filt_quick["edicao"] == edicao_comp].copy()
 
-    # Apply quick cargo pill if selected
-    quick_cargo = st.session_state.get("quick_cargo", "Todos")
-    if quick_cargo != "Todos" and not cargos_sel:
-        df_filt_quick = df_filt[df_filt["cargo_grupo"] == quick_cargo]
-    else:
-        df_filt_quick = df_filt
+        with f6:
+            st.markdown("<div style='height: 1.65rem;'></div>", unsafe_allow_html=True)
+            st.download_button(
+                "⬇ Exportar CSV",
+                data=to_csv_bytes(df_ref if not df_ref.empty else df_filt_quick),
+                file_name=f"state_of_data_{edicao_ref}_filtrado.csv",
+                mime="text/csv",
+                use_container_width=True,
+                help="Baixa o recorte filtrado da edição selecionada",
+            )
 
-    df_ref = df_filt_quick[df_filt_quick["edicao"] == edicao_ref].copy()
-    df_comp = df_filt_quick[df_filt_quick["edicao"] == edicao_comp].copy()
-
-    st.sidebar.markdown("---")
-    st.sidebar.caption(
-        f"Base filtrada (histórico): **{len(df_filt_quick):,}** respostas\n\n"
-        f"Edição `{edicao_ref}`: **{len(df_ref):,}** respostas".replace(",", ".")
-    )
     return df_filt_quick, df_ref, df_comp, edicao_ref, edicao_comp
 
 
@@ -659,9 +667,9 @@ def render_painel(df_filt: pd.DataFrame, df_ref: pd.DataFrame, df_comp: pd.DataF
 
 def render_perfil(df_ref: pd.DataFrame, edicao_ref: str) -> None:
     st.markdown(
-        '<div class="insight-card"><strong>Onde está o mercado:</strong> '
+        '<div class="insight-card"><strong>Onde está o mercado (clique nas barras para filtrar):</strong> '
         "Analista de Dados, Engenheiro(a) de Dados e Cientista de Dados concentram a maior parte das vagas técnicas. "
-        "O Sudeste reúne cerca de dois terços dos profissionais ativos no país.</div>",
+        "Clique em qualquer barra de Cargo ou Região para filtrar os demais gráficos desta aba.</div>",
         unsafe_allow_html=True,
     )
 
@@ -685,11 +693,23 @@ def render_perfil(df_ref: pd.DataFrame, edicao_ref: str) -> None:
             color_discrete_sequence=["#10B981"],
         )
         fig_cargo.update_traces(textposition="outside")
-        fig_cargo.update_layout(xaxis_range=[0, max(cargos["pct"].max() * 1.22, 10)])
-        st.plotly_chart(style_plotly(fig_cargo, 385), use_container_width=True)
+        fig_cargo.update_layout(xaxis_range=[0, max(cargos["pct"].max() * 1.22, 10)], clickmode="event+select")
+        sel_cargo = st.plotly_chart(
+            style_plotly(fig_cargo, 385),
+            use_container_width=True,
+            key="chart_perfil_cargo",
+            on_select="rerun",
+            selection_mode=("points",),
+        )
+
+    cargo_click = None
+    if sel_cargo and getattr(sel_cargo, "selection", None) and sel_cargo.selection.get("points"):
+        cargo_click = sel_cargo.selection["points"][0].get("y")
+
+    df_reg_src = df_ref[df_ref["cargo_grupo"] == cargo_click] if cargo_click else df_ref
 
     with c2:
-        reg = df_ref["regiao"].dropna().value_counts(normalize=True).mul(100).reset_index()
+        reg = df_reg_src["regiao"].dropna().value_counts(normalize=True).mul(100).reset_index()
         reg.columns = ["regiao", "pct"]
         reg_sorted = reg.sort_values("pct", ascending=True)
         fig_reg = px.bar(
@@ -698,16 +718,31 @@ def render_perfil(df_ref: pd.DataFrame, edicao_ref: str) -> None:
             y="regiao",
             orientation="h",
             text=reg_sorted["pct"].map(lambda v: f"{v:.1f}%"),
-            title=f"Distribuição Regional ({edicao_ref})",
+            title=f"Distribuição Regional ({cargo_click or edicao_ref})",
             labels={"pct": "% dos respondentes", "regiao": ""},
             color_discrete_sequence=["#38BDF8"],
         )
         fig_reg.update_traces(textposition="outside")
-        fig_reg.update_layout(xaxis_range=[0, max(reg_sorted["pct"].max() * 1.22, 10)])
-        st.plotly_chart(style_plotly(fig_reg, 385), use_container_width=True)
+        fig_reg.update_layout(xaxis_range=[0, max(reg_sorted["pct"].max() * 1.22, 10)], clickmode="event+select")
+        sel_reg = st.plotly_chart(
+            style_plotly(fig_reg, 385),
+            use_container_width=True,
+            key="chart_perfil_regiao",
+            on_select="rerun",
+            selection_mode=("points",),
+        )
+
+    reg_click = None
+    if sel_reg and getattr(sel_reg, "selection", None) and sel_reg.selection.get("points"):
+        reg_click = sel_reg.selection["points"][0].get("y")
+
+    df_niv_src = df_reg_src[df_reg_src["regiao"] == reg_click] if reg_click else df_reg_src
+    if cargo_click or reg_click:
+        active_tags = " • ".join([t for t in [cargo_click, reg_click] if t])
+        st.caption(f"Filtro cruzado ativo por clique: **{active_tags}** ({len(df_niv_src)} profissionais). Clique novamente na barra para limpar.")
 
     niv = (
-        df_ref["nivel_carreira"]
+        df_niv_src["nivel_carreira"]
         .dropna()
         .value_counts(normalize=True)
         .mul(100)
@@ -722,7 +757,7 @@ def render_perfil(df_ref: pd.DataFrame, edicao_ref: str) -> None:
             x="nivel_carreira",
             y="pct",
             text=niv["pct"].map(lambda v: f"{v:.1f}%"),
-            title=f"Composição por Senioridade / Nível ({edicao_ref})",
+            title=f"Composição por Senioridade / Nível ({cargo_click or reg_click or edicao_ref})",
             labels={"pct": "% da amostra", "nivel_carreira": ""},
             color="nivel_carreira",
             color_discrete_sequence=CHART_COLORS,
@@ -816,6 +851,51 @@ def render_salario(df_filt: pd.DataFrame, df_ref: pd.DataFrame, edicao_ref: str)
         )
         fig_anim.update_traces(textposition="outside", showlegend=False)
         st.plotly_chart(style_plotly(fig_anim, 410), use_container_width=True)
+
+    # Interactive Heatmap: Cargo x Senioridade
+    heat_src = df_ref.dropna(subset=["cargo_grupo", "nivel_carreira", "salario_estimado"])
+    if not heat_src.empty:
+        piv_med = heat_src.pivot_table(
+            index="cargo_grupo", columns="nivel_carreira", values="salario_estimado", aggfunc="median"
+        )
+        piv_cnt = heat_src.pivot_table(
+            index="cargo_grupo", columns="nivel_carreira", values="salario_estimado", aggfunc="count"
+        ).fillna(0).astype(int)
+        cols_order = [n for n in SENIORIDADE_ORDER if n in piv_med.columns]
+        piv_med = piv_med.reindex(columns=cols_order)
+        piv_cnt = piv_cnt.reindex(index=piv_med.index, columns=cols_order).fillna(0).astype(int)
+
+        text_grid = [
+            [
+                f"{format_brl(piv_med.iloc[r, c])}" if pd.notna(piv_med.iloc[r, c]) else "—"
+                for c in range(len(piv_med.columns))
+            ]
+            for r in range(len(piv_med.index))
+        ]
+        hover_grid = [
+            [
+                f"<b>{piv_med.index[r]} • {piv_med.columns[c]}</b><br>Mediana: {format_brl(piv_med.iloc[r, c])}<br>Amostra: {piv_cnt.iloc[r, c]} prof."
+                if pd.notna(piv_med.iloc[r, c])
+                else f"<b>{piv_med.index[r]} • {piv_med.columns[c]}</b><br>Sem amostra"
+                for c in range(len(piv_med.columns))
+            ]
+            for r in range(len(piv_med.index))
+        ]
+        fig_heat = go.Figure(
+            data=go.Heatmap(
+                z=piv_med.values,
+                x=list(piv_med.columns),
+                y=list(piv_med.index),
+                text=text_grid,
+                texttemplate="%{text}",
+                hovertext=hover_grid,
+                hoverinfo="text",
+                colorscale=[[0.0, "#0C1D36"], [0.4, "#0F4C81"], [0.75, "#10B981"], [1.0, "#FACC15"]],
+                colorbar=dict(title="Mediana (R$)"),
+            )
+        )
+        fig_heat.update_layout(title=f"Mapa de Calor Salarial: Cargo × Senioridade ({edicao_ref})")
+        st.plotly_chart(style_plotly(fig_heat, 430), use_container_width=True)
 
 
 def render_modelo(df_filt: pd.DataFrame, df_ref: pd.DataFrame, edicao_ref: str) -> None:
@@ -969,10 +1049,23 @@ def render_carreira(df_filt: pd.DataFrame, df_ref: pd.DataFrame, edicao_ref: str
         st.plotly_chart(style_plotly(fig_ia, 385), use_container_width=True)
 
 
+def _filter_profile(base: pd.DataFrame, cargo: str, nivel: str, regiao: str, modelo: str) -> pd.DataFrame:
+    out = base.copy()
+    if cargo != "Todos":
+        out = out[out["cargo_grupo"] == cargo]
+    if nivel != "Todos":
+        out = out[out["nivel_carreira"] == nivel]
+    if regiao != "Todas":
+        out = out[out["regiao"] == regiao]
+    if modelo != "Todos":
+        out = out[out["modelo_atual"] == modelo]
+    return out
+
+
 def render_simulador(df: pd.DataFrame, edicao_ref: str) -> None:
     st.markdown(
-        '<div class="insight-card"><strong>Simulador "Onde você está no mercado?":</strong> '
-        f"Escolha seu perfil abaixo para comparar sua faixa salarial e adoção de IA com profissionais reais da edição <strong>{edicao_ref}</strong>.</div>",
+        '<div class="insight-card"><strong>Comparador de Perfis ("Perfil A vs. Perfil B"):</strong> '
+        f"Compare dois perfis profissionais lado a lado na edição <strong>{edicao_ref}</strong> para enxergar saltos salariais, dispersão e adoção de IA.</div>",
         unsafe_allow_html=True,
     )
 
@@ -981,49 +1074,57 @@ def render_simulador(df: pd.DataFrame, edicao_ref: str) -> None:
         st.warning("Sem dados ativos para simulação nessa edição.")
         return
 
-    c1, c2, c3, c4 = st.columns(4)
     cargos_opt = ["Todos"] + sorted(base["cargo_grupo"].dropna().unique().tolist())
     niveis_opt = ["Todos"] + [n for n in SENIORIDADE_ORDER if n in base["nivel_carreira"].dropna().unique()]
     regioes_opt = ["Todas"] + [r for r in ["Sudeste", "Sul", "Nordeste", "Centro-Oeste", "Norte"] if r in base["regiao"].dropna().unique()]
     modelos_opt = ["Todos"] + [m for m in MODELO_ORDER if m in base["modelo_atual"].dropna().unique()]
 
-    cargo_sel = c1.selectbox("Grupo de Cargo", cargos_opt, index=1 if "Analista de Dados" in cargos_opt else 0)
-    nivel_sel = c2.selectbox("Senioridade / Nível", niveis_opt, index=2 if "Pleno" in niveis_opt else 0)
-    reg_sel = c3.selectbox("Região", regioes_opt, index=0)
-    mod_sel = c4.selectbox("Modelo de Trabalho", modelos_opt, index=0)
+    col_a, col_b = st.columns(2)
+    with col_a:
+        st.markdown('<span class="delta-badge delta-up">● Perfil A (Verde)</span>', unsafe_allow_html=True)
+        a1, a2 = st.columns(2)
+        cargo_a = a1.selectbox("Cargo A", cargos_opt, index=cargos_opt.index("Analista de Dados") if "Analista de Dados" in cargos_opt else 0)
+        nivel_a = a2.selectbox("Nível A", niveis_opt, index=niveis_opt.index("Pleno") if "Pleno" in niveis_opt else 0)
+        a3, a4 = st.columns(2)
+        reg_a = a3.selectbox("Região A", regioes_opt, index=0)
+        mod_a = a4.selectbox("Modelo A", modelos_opt, index=0)
 
-    perfil_df = base.copy()
-    if cargo_sel != "Todos":
-        perfil_df = perfil_df[perfil_df["cargo_grupo"] == cargo_sel]
-    if nivel_sel != "Todos":
-        perfil_df = perfil_df[perfil_df["nivel_carreira"] == nivel_sel]
-    if reg_sel != "Todas":
-        perfil_df = perfil_df[perfil_df["regiao"] == reg_sel]
-    if mod_sel != "Todos":
-        perfil_df = perfil_df[perfil_df["modelo_atual"] == mod_sel]
+    with col_b:
+        st.markdown('<span class="delta-badge" style="background:rgba(56,189,248,0.14);color:#38BDF8;border:1px solid rgba(56,189,248,0.28);">● Perfil B (Azul)</span>', unsafe_allow_html=True)
+        b1, b2 = st.columns(2)
+        cargo_b = b1.selectbox("Cargo B", cargos_opt, index=cargos_opt.index("Engenheiro(a) de Dados") if "Engenheiro(a) de Dados" in cargos_opt else 0)
+        nivel_b = b2.selectbox("Nível B", niveis_opt, index=niveis_opt.index("Sênior") if "Sênior" in niveis_opt else 0)
+        b3, b4 = st.columns(2)
+        reg_b = b3.selectbox("Região B", regioes_opt, index=0)
+        mod_b = b4.selectbox("Modelo B", modelos_opt, index=0)
 
-    med_geral = base["salario_estimado"].median()
-    med_perfil = perfil_df["salario_estimado"].median() if not perfil_df.empty else float("nan")
-    p25 = perfil_df["salario_estimado"].quantile(0.25) if not perfil_df.empty else float("nan")
-    p75 = perfil_df["salario_estimado"].quantile(0.75) if not perfil_df.empty else float("nan")
+    df_a = _filter_profile(base, cargo_a, nivel_a, reg_a, mod_a)
+    df_b = _filter_profile(base, cargo_b, nivel_b, reg_b, mod_b)
 
-    ia_sub = perfil_df["usa_ia_generativa"].dropna()
-    pct_ia = (ia_sub.eq("Sim").mean() * 100) if not ia_sub.empty else float("nan")
+    med_a = df_a["salario_estimado"].median() if not df_a.empty else float("nan")
+    med_b = df_b["salario_estimado"].median() if not df_b.empty else float("nan")
+    ia_a = df_a["usa_ia_generativa"].dropna().eq("Sim").mean() * 100 if df_a["usa_ia_generativa"].notna().any() else float("nan")
+    ia_b = df_b["usa_ia_generativa"].dropna().eq("Sim").mean() * 100 if df_b["usa_ia_generativa"].notna().any() else float("nan")
 
-    diff_pct = ((med_perfil - med_geral) / med_geral * 100) if (pd.notna(med_perfil) and pd.notna(med_geral) and med_geral > 0) else float("nan")
-    diff_txt = f"{'+' if diff_pct >= 0 else ''}{diff_pct:.1f}% vs geral" if pd.notna(diff_pct) else "—"
-    diff_cls = "delta-up" if (pd.notna(diff_pct) and diff_pct > 0) else ("delta-down" if (pd.notna(diff_pct) and diff_pct < 0) else "delta-flat")
+    if pd.notna(med_a) and pd.notna(med_b) and med_a > 0:
+        diff_abs = med_b - med_a
+        diff_pct = (diff_abs / med_a) * 100
+        diff_txt = f"{'+' if diff_pct >= 0 else ''}{diff_pct:.1f}% (B vs A)"
+        diff_cls = "delta-up" if diff_abs > 0 else ("delta-down" if diff_abs < 0 else "delta-flat")
+        diff_val = f"{'+' if diff_abs >= 0 else ''}{format_brl(diff_abs)}"
+    else:
+        diff_val, diff_txt, diff_cls = "—", "Sem comparação", "delta-flat"
 
     k1, k2, k3 = st.columns(3)
     with k1:
         st.markdown(
             kpi_card_html(
-                "MEDIANA DO SEU PERFIL",
-                format_brl(med_perfil),
-                f"Geral do mercado: {format_brl(med_geral)}",
-                diff_txt,
-                diff_cls,
-                "R$",
+                "MEDIANA PERFIL A",
+                format_brl(med_a),
+                f"{len(df_a):,} profissionais".replace(",", "."),
+                f"IA: {ia_a:.1f}%" if pd.notna(ia_a) else "IA: N/D",
+                "delta-up",
+                "A",
                 "icon-green",
             ),
             unsafe_allow_html=True,
@@ -1031,12 +1132,12 @@ def render_simulador(df: pd.DataFrame, edicao_ref: str) -> None:
     with k2:
         st.markdown(
             kpi_card_html(
-                "FAIXA INTERQUARTIL (25%–75%)",
-                f"{format_brl(p25)} – {format_brl(p75)}" if pd.notna(p25) else "—",
-                f"Baseado em {len(perfil_df):,} profissionais".replace(",", "."),
-                "50% centrais",
+                "MEDIANA PERFIL B",
+                format_brl(med_b),
+                f"{len(df_b):,} profissionais".replace(",", "."),
+                f"IA: {ia_b:.1f}%" if pd.notna(ia_b) else "IA: N/D",
                 "delta-flat",
-                "◈",
+                "B",
                 "icon-blue",
             ),
             unsafe_allow_html=True,
@@ -1044,50 +1145,49 @@ def render_simulador(df: pd.DataFrame, edicao_ref: str) -> None:
     with k3:
         st.markdown(
             kpi_card_html(
-                "ADOÇÃO DE IA NO PERFIL",
-                f"{pct_ia:.1f}%" if pd.notna(pct_ia) else "N/D",
-                "Respondentes do bloco técnico",
-                "Referência 2025/26" if edicao_ref == "2025-2026" else edicao_ref,
-                "delta-flat",
-                "✦",
-                "icon-teal",
+                "DIFERENÇA (B vs A)",
+                diff_val,
+                "Ganho/diferença mensal estimada",
+                diff_txt,
+                diff_cls,
+                "⇄",
+                "icon-amber",
             ),
             unsafe_allow_html=True,
         )
 
-    if not perfil_df.empty and perfil_df["salario_estimado"].notna().sum() >= 3:
+    parts = []
+    if not df_a.empty:
+        s_a = df_a[["salario_estimado"]].dropna().copy()
+        s_a["Perfil"] = f"Perfil A ({cargo_a} • {nivel_a})"
+        parts.append(s_a)
+    if not df_b.empty:
+        s_b = df_b[["salario_estimado"]].dropna().copy()
+        s_b["Perfil"] = f"Perfil B ({cargo_b} • {nivel_b})"
+        parts.append(s_b)
+
+    if parts:
+        comp_hist = pd.concat(parts, ignore_index=True)
         fig_dist = px.histogram(
-            perfil_df.dropna(subset=["salario_estimado"]),
+            comp_hist,
             x="salario_estimado",
-            nbins=15,
-            title=f"Distribuição Salarial do Perfil Selecionado ({len(perfil_df)} profissionais)",
+            color="Perfil",
+            barmode="overlay",
+            opacity=0.62,
+            nbins=16,
+            color_discrete_sequence=["#10B981", "#38BDF8"],
+            title="Distribuição Salarial Comparada: Perfil A vs. Perfil B",
             labels={"salario_estimado": "Salário mensal estimado (R$)", "count": "Profissionais"},
-            color_discrete_sequence=["#10B981"],
         )
-        fig_dist.add_vline(x=med_perfil, line_dash="dash", line_color="#FACC15")
-        fig_dist.add_vline(x=med_geral, line_dash="dot", line_color="#38BDF8")
-        fig_dist.add_annotation(
-            x=med_perfil,
-            y=1.02,
-            yref="paper",
-            text=f"Perfil: {format_brl(med_perfil)}",
-            showarrow=False,
-            font=dict(color="#FACC15", size=12),
-            yanchor="bottom",
-        )
-        fig_dist.add_annotation(
-            x=med_geral,
-            y=0.88,
-            yref="paper",
-            text=f"Geral: {format_brl(med_geral)}",
-            showarrow=False,
-            font=dict(color="#38BDF8", size=12),
-            bgcolor="rgba(6, 17, 33, 0.75)",
-            yanchor="bottom",
-        )
-        st.plotly_chart(style_plotly(fig_dist, 370), use_container_width=True)
+        if pd.notna(med_a):
+            fig_dist.add_vline(x=med_a, line_dash="dash", line_color="#10B981")
+            fig_dist.add_annotation(x=med_a, y=1.02, yref="paper", text=f"Mediana A: {format_brl(med_a)}", showarrow=False, font=dict(color="#10B981", size=12), yanchor="bottom")
+        if pd.notna(med_b):
+            fig_dist.add_vline(x=med_b, line_dash="dot", line_color="#38BDF8")
+            fig_dist.add_annotation(x=med_b, y=0.88, yref="paper", text=f"Mediana B: {format_brl(med_b)}", showarrow=False, font=dict(color="#38BDF8", size=12), bgcolor="rgba(6, 17, 33, 0.78)", yanchor="bottom")
+        st.plotly_chart(style_plotly(fig_dist, 390), use_container_width=True)
     else:
-        st.info("Poucos registros para exibir o histograma detalhado desse recorte específico. Tente ampliar um dos filtros.")
+        st.info("Nenhum profissional encontrado para os perfis selecionados.")
 
 
 def render_metodologia() -> None:
@@ -1139,8 +1239,10 @@ def render_metodologia() -> None:
 def main() -> None:
     inject_custom_css()
     df = load_data()
+    edicao_preview = st.session_state.get("edicao_preview", "2025-2026")
+    render_topbar(edicao_preview)
     df_filt, df_ref, df_comp, edicao_ref, edicao_comp = apply_filters(df)
-    render_topbar(edicao_ref)
+    st.session_state.edicao_preview = edicao_ref
 
     tabs = st.tabs([label for _, label in NAV_ITEMS])
     with tabs[0]:
